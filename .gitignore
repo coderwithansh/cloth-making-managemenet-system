@@ -10,6 +10,7 @@ coverage/
 
 # Environment files
 .env
+.env.*
 .env.local
 .env.development.local
 .env.test.local
@@ -23,6 +24,7 @@ yarn-debug.log*
 yarn-error.log*
 
 # Uploads and temporary files
+uploads/
 backend/uploads/*
 !backend/uploads/.gitkeep
 backups/
@@ -30,6 +32,7 @@ backups/
 *.tar.gz
 scratch/
 tmp/
+uploads/
 
 # OS generated files
 .DS_Store
