@@ -1,0 +1,861 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// -------------------------------------------------------------
+// ENUMS
+// -------------------------------------------------------------
+
+
+enum Role {
+  ADMIN
+  CUSTOMER
+  TAILOR
+}
+
+enum MeasurementUnit {
+  INCHES
+  CM
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  CUTTING
+  IN_STITCHING
+  FINISHING
+  QUALITY_CHECK
+  READY_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum DeliveryMode {
+  STORE_PICKUP
+  HOME_DELIVERY
+}
+
+enum DeliveryStatus {
+  PENDING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  PICKED_UP
+  FAILED
+}
+
+enum PaymentMethod {
+  CASH
+  UPI
+}
+
+enum PaymentTransactionType {
+  PAYMENT
+  REFUND
+  ADJUSTMENT
+}
+
+enum PaymentVerificationStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  REJECTED
+}
+
+enum VerificationDecision {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum InventoryCategory {
+  FABRIC
+  LINING
+  BUTTONS
+  ZIPPERS
+  LACE
+  ACCESSORIES
+  OTHER
+}
+
+enum StockMovementType {
+  PURCHASE
+  ORDER_USAGE
+  WASTAGE
+  ADJUSTMENT
+  RETURN
+}
+
+enum StitchingStage {
+  CUTTING
+  STITCHING
+  FINISHING
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum AlterationStatus {
+  REQUESTED
+  IN_ALTERATION
+  COMPLETED
+  REJECTED
+}
+
+enum ExpenseCategory {
+  MATERIAL_PURCHASE
+  RENT
+  UTILITIES
+  SALARIES
+  MAINTENANCE
+  MARKETING
+  OTHER
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED
+}
+
+enum NotificationType {
+  ORDER_STATUS
+  PAYMENT
+  DELIVERY
+  GENERAL
+}
+
+enum ImportFileType {
+  CSV
+  XLSX
+}
+
+enum ImportStatus {
+  PREVIEW
+  COMMITTED
+  FAILED
+}
+
+enum ImportRowStatus {
+  VALID
+  INVALID
+  COMMITTED
+}
+
+// -------------------------------------------------------------
+// 1. IDENTITY & ACCESS CONTROL
+// -------------------------------------------------------------
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(CUSTOMER)
+  
+  // Single-admin invariant: exactly 1 row can have adminSlot = 1; customers have NULL
+  adminSlot    Int?     @unique
+  
+  firstName    String
+  lastName     String
+  phone        String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relationships
+  orders                Order[]
+  measurements          CustomerMeasurement[]
+  deliveryAddresses     DeliveryAddress[]
+  reviews               Review[]
+  wishlist              Wishlist[]
+  notifications         Notification[]
+  auditLogs             AuditLog[]
+  recordedPayments      PaymentTransaction[]  @relation("RecordedPayments")
+  verifiedPayments      PaymentVerification[] @relation("VerifiedPayments")
+  recordedExpenses      Expense[]             @relation("RecordedExpenses")
+  statusHistoryChanges  OrderStatusHistory[]  @relation("StatusChangedBy")
+  qualityChecksAssigned QualityCheck[]        @relation("QACheckedBy")
+  stockMovementsCreated StockMovement[]       @relation("StockMovementCreatedBy")
+  catalogImportsCreated CatalogImport[]       @relation("CatalogImportCreatedBy")
+
+  @@index([email])
+  @@index([role])
+}
+
+// -------------------------------------------------------------
+// 2. AUDIT LOGGING
+// -------------------------------------------------------------
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String?
+  actorEmail String?
+  action     String
+  targetType String
+  targetId   String?
+  metadata   Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([action])
+  @@index([targetType])
+  @@index([createdAt])
+}
+
+// -------------------------------------------------------------
+// 3. HYBRID CATALOG (CATEGORIES, SUBCATEGORIES, DESIGNS)
+// -------------------------------------------------------------
+
+model Category {
+  id           String   @id @default(uuid())
+  name         String   @unique
+  slug         String   @unique
+  description  String?
+  displayOrder Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  subcategories       Subcategory[]
+  designs             Design[]
+  measurementTemplate MeasurementTemplate?
+  orderItems          OrderItem[]
+
+  @@index([isActive])
+}
+
+model Subcategory {
+  id           String   @id @default(uuid())
+  categoryId   String
+  name         String
+  slug         String
+  description  String?
+  displayOrder Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  designs  Design[]
+
+  @@unique([categoryId, name])
+  @@unique([categoryId, slug])
+  @@index([categoryId])
+}
+
+model Design {
+  id             String   @id @default(uuid())
+  name           String
+  sku            String   @unique
+  description    String?
+  categoryId     String
+  subcategoryId  String
+  stitchingPrice Decimal  @db.Decimal(12, 2)
+  estimatedDays  Int      @default(3)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  category    Category      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  subcategory Subcategory   @relation(fields: [subcategoryId], references: [id], onDelete: Restrict)
+  images      DesignImage[]
+  orderItems  OrderItem[]
+  reviews     Review[]
+  wishlist    Wishlist[]
+
+  @@index([categoryId])
+  @@index([subcategoryId])
+  @@index([isActive])
+  @@index([sku])
+}
+
+model DesignImage {
+  id           String   @id @default(uuid())
+  designId     String
+  imageUrl     String
+  isPrimary    Boolean  @default(false)
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  design Design @relation(fields: [designId], references: [id], onDelete: Cascade)
+
+  @@index([designId])
+}
+
+// -------------------------------------------------------------
+// 4. MEASUREMENT SYSTEM (TEMPLATES, FIELDS, CUSTOMER VALUES)
+// -------------------------------------------------------------
+
+model MeasurementTemplate {
+  id          String          @id @default(uuid())
+  categoryId  String          @unique
+  name        String
+  description String?
+  unit        MeasurementUnit @default(INCHES)
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  category             Category              @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  fields               MeasurementField[]
+  customerMeasurements CustomerMeasurement[]
+
+  @@index([categoryId])
+}
+
+model MeasurementField {
+  id           String   @id @default(uuid())
+  templateId   String
+  fieldKey     String
+  label        String
+  isRequired   Boolean  @default(true)
+  displayOrder Int      @default(0)
+  helpText     String?
+  minVal       Decimal? @db.Decimal(6, 2)
+  maxVal       Decimal? @db.Decimal(6, 2)
+  createdAt    DateTime @default(now())
+
+  template MeasurementTemplate        @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  values   CustomerMeasurementValue[]
+
+  @@unique([templateId, fieldKey])
+  @@index([templateId])
+}
+
+model CustomerMeasurement {
+  id          String          @id @default(uuid())
+  customerId  String
+  templateId  String
+  profileName String
+  unit        MeasurementUnit @default(INCHES)
+  notes       String?
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  customer User                       @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  template MeasurementTemplate        @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  values   CustomerMeasurementValue[]
+  history  MeasurementHistory[]
+
+  @@index([customerId])
+  @@index([templateId])
+}
+
+model CustomerMeasurementValue {
+  id                    String   @id @default(uuid())
+  customerMeasurementId String
+  fieldId               String
+  value                 Decimal  @db.Decimal(6, 2)
+  notes                 String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  measurement CustomerMeasurement @relation(fields: [customerMeasurementId], references: [id], onDelete: Cascade)
+  field       MeasurementField    @relation(fields: [fieldId], references: [id], onDelete: Restrict)
+
+  @@unique([customerMeasurementId, fieldId])
+}
+
+model MeasurementHistory {
+  id                    String   @id @default(uuid())
+  customerMeasurementId String
+  snapshot              Json
+  changedById           String?
+  changeReason          String?
+  createdAt             DateTime @default(now())
+
+  measurement CustomerMeasurement @relation(fields: [customerMeasurementId], references: [id], onDelete: Cascade)
+
+  @@index([customerMeasurementId])
+}
+
+// -------------------------------------------------------------
+// 5. CUSTOMER ADDRESSES
+// -------------------------------------------------------------
+
+model DeliveryAddress {
+  id           String   @id @default(uuid())
+  customerId   String
+  recipient    String?
+  phone        String
+  addressLine1 String
+  addressLine2 String?
+  city         String
+  state        String
+  postalCode   String
+  landmark     String?
+  isDefault    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  customer        User             @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  orders          Order[]
+  deliveryRecords DeliveryRecord[]
+
+  @@index([customerId])
+}
+
+// -------------------------------------------------------------
+// 6. ORDERS & ORDER ITEMS
+// -------------------------------------------------------------
+
+model Order {
+  id                     String       @id @default(uuid())
+  orderNumber            String       @unique
+  customerId             String
+  deliveryAddressId      String?
+  deliveryMode           DeliveryMode @default(STORE_PICKUP)
+  status                 OrderStatus  @default(PENDING)
+  
+  // Financial integrity columns - Decimal types only
+  stitchingSubtotal      Decimal      @db.Decimal(12, 2)
+  additionalCharges      Decimal      @default(0.00) @db.Decimal(12, 2)
+  discountAmount         Decimal      @default(0.00) @db.Decimal(12, 2)
+  deliveryCharge         Decimal      @default(0.00) @db.Decimal(12, 2)
+  taxAmount              Decimal      @default(0.00) @db.Decimal(12, 2)
+  totalAmount            Decimal      @db.Decimal(12, 2)
+  verifiedAmountPaid     Decimal      @default(0.00) @db.Decimal(12, 2)
+  remainingBalance       Decimal      @db.Decimal(12, 2)
+
+  expectedCompletionDate DateTime?
+  deliveredAt            DateTime?
+  orderNotes             String?
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+
+  customer            User                 @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  deliveryAddress     DeliveryAddress?     @relation(fields: [deliveryAddressId], references: [id], onDelete: SetNull)
+  items               OrderItem[]
+  statusHistory       OrderStatusHistory[]
+  paymentTransactions PaymentTransaction[]
+  deliveryRecord      DeliveryRecord?
+  stitchingTasks      StitchingTask[]
+  qualityChecks       QualityCheck[]
+  alterationRequests  AlterationRequest[]
+  invoice             Invoice?
+  stockMovements      StockMovement[]
+
+  @@index([customerId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([orderNumber])
+}
+
+model OrderItem {
+  id                  String   @id @default(uuid())
+  orderId             String
+  designId            String
+  categoryId          String
+  quantity            Int      @default(1)
+  unitStitchingPrice  Decimal  @db.Decimal(12, 2)
+  additionalCharges   Decimal  @default(0.00) @db.Decimal(12, 2)
+  itemTotal           Decimal  @db.Decimal(12, 2)
+  customInstructions  String?
+  
+  // Immutable measurement snapshot captured when order is placed
+  measurementSnapshot Json
+  createdAt           DateTime @default(now())
+
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  design   Design   @relation(fields: [designId], references: [id], onDelete: Restrict)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([designId])
+}
+
+model OrderStatusHistory {
+  id          String      @id @default(uuid())
+  orderId     String
+  fromStatus  OrderStatus
+  toStatus    OrderStatus
+  note        String?
+  changedById String?
+  createdAt   DateTime    @default(now())
+
+  order     Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  changedBy User? @relation("StatusChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+}
+
+// -------------------------------------------------------------
+// 7. PAYMENTS & VERIFICATIONS (NO PAYMENT GATEWAY)
+// -------------------------------------------------------------
+
+model PaymentTransaction {
+  id                String                    @id @default(uuid())
+  orderId           String
+  transactionNumber String                    @unique
+  paymentMethod     PaymentMethod
+  type              PaymentTransactionType    @default(PAYMENT)
+  amount            Decimal                   @db.Decimal(12, 2)
+  status            PaymentVerificationStatus @default(PENDING_VERIFICATION)
+  receiptNumber     String?                   @unique
+  referenceNumber   String?
+  notes             String?
+  recordedById      String?
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
+
+  order        Order                @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  recordedBy   User?                @relation("RecordedPayments", fields: [recordedById], references: [id], onDelete: SetNull)
+  verification PaymentVerification?
+
+  @@index([orderId])
+  @@index([status])
+}
+
+model PaymentVerification {
+  id                   String               @id @default(uuid())
+  paymentTransactionId String               @unique
+  screenshotUrl        String?
+  upiTransactionId     String?
+  status               VerificationDecision @default(PENDING)
+  rejectionReason      String?
+  verifiedById         String?
+  verifiedAt           DateTime?
+  createdAt            DateTime             @default(now())
+
+  paymentTransaction PaymentTransaction @relation(fields: [paymentTransactionId], references: [id], onDelete: Cascade)
+  verifiedBy         User?              @relation("VerifiedPayments", fields: [verifiedById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+}
+
+// -------------------------------------------------------------
+// 8. DELIVERY FULFILLMENT
+// -------------------------------------------------------------
+
+model DeliveryRecord {
+  id                String         @id @default(uuid())
+  orderId           String         @unique
+  deliveryAddressId String?
+  deliveryMode      DeliveryMode   @default(STORE_PICKUP)
+  deliveryCharge    Decimal        @default(0.00) @db.Decimal(12, 2)
+  status            DeliveryStatus @default(PENDING)
+  trackingNumber    String?
+  deliveredAt       DateTime?
+  notes             String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  order           Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  deliveryAddress DeliveryAddress? @relation(fields: [deliveryAddressId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+}
+
+// -------------------------------------------------------------
+// 9. INVENTORY & SUPPLIERS
+// -------------------------------------------------------------
+
+model Supplier {
+  id            String   @id @default(uuid())
+  name          String
+  contactPerson String?
+  phone         String
+  email         String?
+  address       String?
+  gstNumber     String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  inventoryItems InventoryItem[]
+  purchases      Purchase[]
+  expenses       Expense[]
+
+  @@index([name])
+}
+
+model InventoryItem {
+  id            String            @id @default(uuid())
+  name          String
+  sku           String            @unique
+  category      InventoryCategory @default(FABRIC)
+  unitOfMeasure String            @default("meter")
+  stockQuantity Decimal           @default(0.00) @db.Decimal(12, 2)
+  minStockLevel Decimal           @default(5.00) @db.Decimal(12, 2)
+  unitCost      Decimal           @default(0.00) @db.Decimal(12, 2)
+  supplierId    String?
+  isActive      Boolean           @default(true)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  supplier       Supplier?       @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  stockMovements StockMovement[]
+  purchaseItems  PurchaseItem[]
+
+  @@index([category])
+  @@index([sku])
+}
+
+model StockMovement {
+  id              String            @id @default(uuid())
+  inventoryItemId String
+  orderId         String?
+  movementType    StockMovementType
+  quantity        Decimal           @db.Decimal(12, 2)
+  unitCost        Decimal           @db.Decimal(12, 2)
+  notes           String?
+  createdById     String?
+  createdAt       DateTime          @default(now())
+
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
+  order         Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  createdBy     User?         @relation("StockMovementCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([inventoryItemId])
+  @@index([orderId])
+}
+
+model Purchase {
+  id             String   @id @default(uuid())
+  purchaseNumber String   @unique
+  supplierId     String
+  invoiceNumber  String?
+  purchaseDate   DateTime @default(now())
+  totalAmount    Decimal  @db.Decimal(12, 2)
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  supplier Supplier       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  items    PurchaseItem[]
+  expenses Expense[]
+
+  @@index([supplierId])
+}
+
+model PurchaseItem {
+  id              String   @id @default(uuid())
+  purchaseId      String
+  inventoryItemId String
+  quantity        Decimal  @db.Decimal(12, 2)
+  unitPrice       Decimal  @db.Decimal(12, 2)
+  totalPrice      Decimal  @db.Decimal(12, 2)
+  createdAt       DateTime @default(now())
+
+  purchase      Purchase      @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseId])
+}
+
+// -------------------------------------------------------------
+// 10. STITCHING, QUALITY CHECKS & ALTERATIONS
+// -------------------------------------------------------------
+
+model StitchingTask {
+  id                 String         @id @default(uuid())
+  orderId            String
+  stage              StitchingStage
+  assignedTailorName String?
+  status             TaskStatus     @default(PENDING)
+  estimatedHours     Decimal?       @db.Decimal(5, 2)
+  startedAt          DateTime?
+  completedAt        DateTime?
+  notes              String?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([status])
+}
+
+model QualityCheck {
+  id               String    @id @default(uuid())
+  orderId          String
+  checkedById      String?
+  checklistResults Json
+  isPassed         Boolean   @default(true)
+  failureReason    String?
+  checkedAt        DateTime  @default(now())
+  createdAt        DateTime  @default(now())
+
+  order     Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  checkedBy User? @relation("QACheckedBy", fields: [checkedById], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+}
+
+model AlterationRequest {
+  id              String           @id @default(uuid())
+  orderId         String
+  requestReason   String
+  requestedDate   DateTime         @default(now())
+  alterationFee   Decimal          @default(0.00) @db.Decimal(12, 2)
+  status          AlterationStatus @default(REQUESTED)
+  resolutionNotes String?
+  completedAt     DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+// -------------------------------------------------------------
+// 11. INVOICES & OPERATIONAL EXPENSES
+// -------------------------------------------------------------
+
+model Invoice {
+  id                String   @id @default(uuid())
+  invoiceNumber     String   @unique
+  orderId           String   @unique
+  subtotal          Decimal  @db.Decimal(12, 2)
+  additionalCharges Decimal  @default(0.00) @db.Decimal(12, 2)
+  discountAmount    Decimal  @default(0.00) @db.Decimal(12, 2)
+  deliveryCharge    Decimal  @default(0.00) @db.Decimal(12, 2)
+  taxAmount         Decimal  @default(0.00) @db.Decimal(12, 2)
+  totalAmount       Decimal  @db.Decimal(12, 2)
+  amountPaid        Decimal  @db.Decimal(12, 2)
+  balanceDue        Decimal  @db.Decimal(12, 2)
+  invoiceDate       DateTime @default(now())
+  pdfUrl            String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceNumber])
+}
+
+model Expense {
+  id            String          @id @default(uuid())
+  expenseNumber String          @unique
+  category      ExpenseCategory @default(OTHER)
+  amount        Decimal         @db.Decimal(12, 2)
+  expenseDate   DateTime        @default(now())
+  description   String
+  supplierId    String?
+  purchaseId    String?
+  receiptUrl    String?
+  recordedById  String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  supplier   Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  purchase   Purchase? @relation(fields: [purchaseId], references: [id], onDelete: SetNull)
+  recordedBy User?     @relation("RecordedExpenses", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([category])
+  @@index([expenseDate])
+}
+
+// -------------------------------------------------------------
+// 12. PROMOTIONS, REVIEWS & SOCIAL
+// -------------------------------------------------------------
+
+model Coupon {
+  id             String       @id @default(uuid())
+  code           String       @unique
+  description    String?
+  discountType   DiscountType @default(PERCENTAGE)
+  discountValue  Decimal      @db.Decimal(12, 2)
+  minOrderAmount Decimal      @default(0.00) @db.Decimal(12, 2)
+  maxDiscount    Decimal?     @db.Decimal(12, 2)
+  validFrom      DateTime     @default(now())
+  validTo        DateTime
+  usageLimit     Int?
+  timesUsed      Int          @default(0)
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([code])
+}
+
+model Review {
+  id         String   @id @default(uuid())
+  customerId String
+  designId   String
+  rating     Int      @default(5)
+  title      String?
+  comment    String?
+  isApproved Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  customer User   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  design   Design @relation(fields: [designId], references: [id], onDelete: Cascade)
+
+  @@index([designId])
+}
+
+model Wishlist {
+  id         String   @id @default(uuid())
+  customerId String
+  designId   String
+  createdAt  DateTime @default(now())
+
+  customer User   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  design   Design @relation(fields: [designId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, designId])
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  title     String
+  message   String
+  type      NotificationType @default(GENERAL)
+  isRead    Boolean          @default(false)
+  metadata  Json?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+}
+
+// -------------------------------------------------------------
+// 13. BULK CATALOG IMPORT ENGINE
+// -------------------------------------------------------------
+
+model CatalogImport {
+  id             String         @id @default(uuid())
+  filename       String
+  fileType       ImportFileType @default(CSV)
+  totalRows      Int            @default(0)
+  successfulRows Int            @default(0)
+  failedRows     Int            @default(0)
+  status         ImportStatus   @default(PREVIEW)
+  errorReportUrl String?
+  createdById    String?
+  createdAt      DateTime       @default(now())
+
+  createdBy User?              @relation("CatalogImportCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  rows      CatalogImportRow[]
+
+  @@index([status])
+}
+
+model CatalogImportRow {
+  id           String          @id @default(uuid())
+  importId     String
+  rowNumber    Int
+  rawData      Json
+  status       ImportRowStatus @default(VALID)
+  errorDetails String?
+  createdAt    DateTime        @default(now())
+
+  catalogImport CatalogImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+
+  @@index([importId])
+}

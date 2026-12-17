@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "lib": ["ES2022"],
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "baseUrl": "./backend",
+    "paths": {
+      "@prisma/client": ["node_modules/.prisma/client"],
+      "@prisma/client/*": ["node_modules/.prisma/client/*"]
+    },
+    "noEmit": true
+  },
+  "include": [
+    "backend/src/**/*",
+    "backend/prisma/**/*",
+    "backend/tests/**/*"
+  ],
+  "exclude": [
+    "**/node_modules",
+    "backend/dist",
+    "frontend/dist"
+  ]
+}
