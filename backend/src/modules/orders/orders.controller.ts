@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import fs from 'fs';
 import * as ordersService from './orders.service';
+import { buildCuttingSlipPdf } from './cuttingSlip.service';
 import { queryOrdersSchema } from './orders.validator';
 import { Role } from '@prisma/client';
 
@@ -98,7 +99,6 @@ export async function handleDownloadCuttingSlip(req: Request, res: Response, nex
     const isAdmin = req.user?.role === Role.ADMIN;
 
     const order = await ordersService.getOrderById(orderId, userId, isAdmin);
-    const { buildCuttingSlipPdf } = await import('./cuttingSlip.service');
     const pdfPath = await buildCuttingSlipPdf(order);
 
     res.setHeader('Content-Type', 'application/pdf');

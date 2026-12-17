@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { prisma } from '../../config/prisma';
 import { AppError } from '../../middleware/errorHandler';
+import { generateInvoice } from '../invoices/invoices.service';
 import {
   PaymentMethod,
   PaymentTransactionType,
@@ -451,7 +452,6 @@ export async function verifyPayment(
 
   if (decision === VerificationDecision.APPROVED) {
     try {
-      const { generateInvoice } = await import('../invoices/invoices.service');
       await generateInvoice(transaction.orderId, adminId);
     } catch (invErr) {
       console.error('Invoice sync error after payment approval:', invErr);
@@ -588,7 +588,6 @@ export async function recordCashPayment(adminId: string, input: RecordCashPaymen
   });
 
   try {
-    const { generateInvoice } = await import('../invoices/invoices.service');
     await generateInvoice(order.id, adminId);
   } catch (invErr) {
     console.error('Invoice sync error after cash payment:', invErr);
@@ -712,7 +711,6 @@ export async function createPaymentAdjustment(
   });
 
   try {
-    const { generateInvoice } = await import('../invoices/invoices.service');
     await generateInvoice(order.id, adminId);
   } catch (invErr) {
     console.error('Invoice sync error after cash payment:', invErr);
@@ -748,17 +746,17 @@ export async function getAllPayments(query: QueryPaymentsInput) {
     ...(customerId ? { order: { customerId } } : {}),
     ...(search && search.trim() !== ''
       ? {
-          OR: [
-            { transactionNumber: { contains: search.trim(), mode: 'insensitive' } },
-            { receiptNumber: { contains: search.trim(), mode: 'insensitive' } },
-            { referenceNumber: { contains: search.trim(), mode: 'insensitive' } },
-            { order: { orderNumber: { contains: search.trim(), mode: 'insensitive' } } },
-            { order: { customer: { firstName: { contains: search.trim(), mode: 'insensitive' } } } },
-            { order: { customer: { lastName: { contains: search.trim(), mode: 'insensitive' } } } },
-            { order: { customer: { email: { contains: search.trim(), mode: 'insensitive' } } } },
-            { order: { customer: { phone: { contains: search.trim(), mode: 'insensitive' } } } },
-          ],
-        }
+        OR: [
+          { transactionNumber: { contains: search.trim(), mode: 'insensitive' } },
+          { receiptNumber: { contains: search.trim(), mode: 'insensitive' } },
+          { referenceNumber: { contains: search.trim(), mode: 'insensitive' } },
+          { order: { orderNumber: { contains: search.trim(), mode: 'insensitive' } } },
+          { order: { customer: { firstName: { contains: search.trim(), mode: 'insensitive' } } } },
+          { order: { customer: { lastName: { contains: search.trim(), mode: 'insensitive' } } } },
+          { order: { customer: { email: { contains: search.trim(), mode: 'insensitive' } } } },
+          { order: { customer: { phone: { contains: search.trim(), mode: 'insensitive' } } } },
+        ],
+      }
       : {}),
   };
 
@@ -804,9 +802,9 @@ export async function getAllPayments(query: QueryPaymentsInput) {
       transactionId: t.verification?.upiTransactionId || t.referenceNumber || t.transactionNumber || null,
       order: t.order
         ? {
-            ...t.order,
-            customer: cust ? { ...cust, name: customerName } : null,
-          }
+          ...t.order,
+          customer: cust ? { ...cust, name: customerName } : null,
+        }
         : null,
     };
   });

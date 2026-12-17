@@ -1,5 +1,6 @@
 import { prisma } from '../../config/prisma';
 import { AppError } from '../../middleware/errorHandler';
+import { generateInvoice } from '../invoices/invoices.service';
 import {
   OrderStatus,
   DeliveryMode,
@@ -239,7 +240,6 @@ export async function createOrder(customerId: string, input: CreateOrderInput) {
 
   // 5. Automatically generate invoice for the order upon creation
   try {
-    const { generateInvoice } = await import('../invoices/invoices.service');
     await generateInvoice(order.id, customerId);
   } catch (invErr) {
     console.error('Invoice auto-generation error on order placement:', invErr);
@@ -471,21 +471,21 @@ export async function getAllOrders(query: QueryOrdersInput) {
     ...(customerId ? { customerId } : {}),
     ...(unpaidOnly
       ? {
-          remainingBalance: { gt: 0 },
-          ...(status ? {} : { status: { not: OrderStatus.CANCELLED } }),
-        }
+        remainingBalance: { gt: 0 },
+        ...(status ? {} : { status: { not: OrderStatus.CANCELLED } }),
+      }
       : {}),
     ...(search && search.trim() !== ''
       ? {
-          OR: [
-            { orderNumber: { contains: search.trim(), mode: 'insensitive' } },
-            { orderNotes: { contains: search.trim(), mode: 'insensitive' } },
-            { customer: { firstName: { contains: search.trim(), mode: 'insensitive' } } },
-            { customer: { lastName: { contains: search.trim(), mode: 'insensitive' } } },
-            { customer: { phone: { contains: search.trim(), mode: 'insensitive' } } },
-            { customer: { email: { contains: search.trim(), mode: 'insensitive' } } },
-          ],
-        }
+        OR: [
+          { orderNumber: { contains: search.trim(), mode: 'insensitive' } },
+          { orderNotes: { contains: search.trim(), mode: 'insensitive' } },
+          { customer: { firstName: { contains: search.trim(), mode: 'insensitive' } } },
+          { customer: { lastName: { contains: search.trim(), mode: 'insensitive' } } },
+          { customer: { phone: { contains: search.trim(), mode: 'insensitive' } } },
+          { customer: { email: { contains: search.trim(), mode: 'insensitive' } } },
+        ],
+      }
       : {}),
   };
 
@@ -524,9 +524,9 @@ export async function getAllOrders(query: QueryOrdersInput) {
     ...o,
     customer: o.customer
       ? {
-          ...o.customer,
-          name: `${o.customer.firstName || ''} ${o.customer.lastName || ''}`.trim() || o.customer.email,
-        }
+        ...o.customer,
+        name: `${o.customer.firstName || ''} ${o.customer.lastName || ''}`.trim() || o.customer.email,
+      }
       : null,
     items: o.items.map((item) => ({
       ...item,
@@ -591,9 +591,9 @@ export async function getOrderById(orderId: string, userId: string, isAdmin = fa
     ...order,
     customer: order.customer
       ? {
-          ...order.customer,
-          name: `${order.customer.firstName || ''} ${order.customer.lastName || ''}`.trim() || order.customer.email,
-        }
+        ...order.customer,
+        name: `${order.customer.firstName || ''} ${order.customer.lastName || ''}`.trim() || order.customer.email,
+      }
       : null,
     items: order.items.map((item) => ({
       ...item,
